@@ -1,59 +1,8 @@
 // =========================================
-// 1. FIREBASE REALTIME DATABASE CONNECTION
+// 1. FIREBASE ENDPOINT CONFIGURATION
 // =========================================
-import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
-import { getDatabase, ref, onValue, set } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-database.js";
-
-// Replace these values with your Firebase Project Settings config
-const firebaseConfig = {
-    apiKey: "AIzaSyBTSUDCAwfP0PtZYYdSBepXhG23dwnFbpY",
-    authDomain: "airsenseidp.firebaseapp.com",
-    databaseURL: "https://airsenseidp-default-rtdb.asia-southeast1.firebasedatabase.app",
-    projectId: "airsenseidp",
-    storageBucket: "airsenseidp.firebasestorage.app",
-    messagingSenderId: "212520442619",
-    appId: "1:212520442619:web:488d966f8553b46d7d6e5e"
-};
-
-let db = null;
-let fanRef = null;
-
-try {
-    if (firebaseConfig.apiKey !== "YOUR_API_KEY") {
-        const app = initializeApp(firebaseConfig);
-        db = getDatabase(app);
-
-        // Listen for live sensor & wattage updates: /airsense/telemetry
-        const telemetryRef = ref(db, 'airsense/telemetry');
-        onValue(telemetryRef, (snapshot) => {
-            if (document.getElementById('demo-toggle').checked) return;
-
-            const data = snapshot.val();
-            if (data) {
-                const badge = document.getElementById('connection-status');
-                badge.classList.add('active');
-                document.getElementById('status-text').innerText = 'Firebase Live';
-                document.getElementById('system-mode').innerText = 'Cloud Synced';
-
-                updateDashboard(data.temp, data.hum, data.watts);
-            }
-        });
-
-        // Two-way sync for Exhaust Fan Override: /airsense/controls/fan
-        fanRef = ref(db, 'airsense/controls/fan');
-        const fanToggleEl = document.getElementById('fan-toggle');
-
-        onValue(fanRef, (snapshot) => {
-            const remoteState = Boolean(snapshot.val());
-            if (fanToggleEl.checked !== remoteState) {
-                fanToggleEl.checked = remoteState;
-                fanToggleEl.dispatchEvent(new Event('change'));
-            }
-        });
-    }
-} catch (err) {
-    console.warn('Firebase initialization skipped or invalid config:', err);
-}
+const FIREBASE_DB_URL = "https://airsense-iot-a9d77-default-rtdb.firebaseio.com";
+const endpoint = `${FIREBASE_DB_URL}/airsense.json`;
 
 // =========================================
 // 2. SERVICE WORKER & LIVE CLOCK
@@ -166,17 +115,18 @@ navButtons.forEach(btn => {
 // =========================================
 // 5. THRESHOLD & kWh LIMIT SETTINGS
 // =========================================
-let tempThreshold = parseFloat(localStorage.getItem('tempThreshold')) || 30;
+let tempThreshold = parseFloat(localStorage.getItem('tempThreshold')) || 35;
 let kwhLimit = parseFloat(localStorage.getItem('kwhLimit')) || 200;
 let isTempAlert = false;
 let isKwhOverLimit = false;
+let isHardwareAlert = false;
 let currentLiveWatts = 0;
 
 document.getElementById('temp-threshold').value = tempThreshold;
 document.getElementById('kwh-limit-input').value = kwhLimit;
 
 function syncBackgroundAlertState() {
-    if (isTempAlert || isKwhOverLimit) {
+    if (isTempAlert || isKwhOverLimit || isHardwareAlert) {
         document.body.classList.add('bg-alert-state');
     } else {
         document.body.classList.remove('bg-alert-state');
@@ -365,14 +315,11 @@ function drawSparkline(canvasId, data, strokeColor, fillColor) {
     ctx.fill();
 }
 
-// =========================================
-// 8. MAIN DASHBOARD UPDATE FUNCTION
-// =========================================
-function updateDashboard(temp, hum, watts) {
-    if (temp !== undefined && temp !== null) {
+function updateGauges(temp, hum, watts) {
+    if (temp !== undefined && temp !== null && !isNaN(Number(temp))) {
         const numTemp = Number(temp);
         document.getElementById('temp-value').innerHTML = `${numTemp.toFixed(1)}<span class="unit">°C</span>`;
-        setGaugeProgress('temp-ring', numTemp, 0, 50);
+        setGaugeProgress('temp-ring', numTemp, 0, 100);
 
         tempHistory.push(numTemp);
         if (tempHistory.length > MAX_POINTS) tempHistory.shift();
@@ -389,7 +336,7 @@ function updateDashboard(temp, hum, watts) {
         syncBackgroundAlertState();
     }
 
-    if (hum !== undefined && hum !== null) {
+    if (hum !== undefined && hum !== null && !isNaN(Number(hum))) {
         const numHum = Number(hum);
         document.getElementById('hum-value').innerHTML = `${Math.round(numHum)}<span class="unit">%</span>`;
         setGaugeProgress('hum-ring', numHum, 0, 100);
@@ -399,7 +346,7 @@ function updateDashboard(temp, hum, watts) {
         drawSparkline('hum-sparkline', humHistory, '#38bdf8', 'rgba(56, 189, 248, 0.12)');
     }
 
-    if (watts !== undefined && watts !== null) {
+    if (watts !== undefined && watts !== null && !isNaN(Number(watts))) {
         const numWatts = Number(watts);
         currentLiveWatts = numWatts;
         document.getElementById('watt-value').innerHTML = `${Math.round(numWatts)}<span class="unit">W</span>`;
@@ -419,78 +366,145 @@ function updateDashboard(temp, hum, watts) {
         if (wattHistory.length > MAX_POINTS) wattHistory.shift();
         drawSparkline('watt-sparkline', wattHistory, '#facc15', 'rgba(250, 204, 21, 0.12)');
     }
-
-    if (temp !== undefined && hum !== undefined) {
-        const comfortText = document.getElementById('comfort-text');
-        if (Number(temp) >= tempThreshold) {
-            comfortText.innerText = 'High temperature detected — ventilation advised';
-        } else if (Number(hum) > 75) {
-            comfortText.innerText = 'High humidity levels detected';
-        } else {
-            comfortText.innerText = 'Optimal indoor air conditions';
-        }
-    }
 }
 
 // =========================================
-// 9. FAN CONTROL, DEMO MODE & PWA INSTALL
+// 8. FULL DATA RENDERER (ZONES, FILTRATION, ENERGY)
 // =========================================
-let isFanOn = false;
-document.getElementById('fan-toggle').addEventListener('change', (e) => {
-    isFanOn = e.target.checked;
-    const spinner = document.getElementById('fan-spinner');
-    const statusText = document.getElementById('fan-status-text');
+function applyAirSensePayload(d) {
+    if (!d) return;
 
-    if (isFanOn) {
-        spinner.classList.add('spinning');
-        statusText.innerText = 'Active — running at 100%';
-        particleSpeedMultiplier = 3.8;
+    const banner = document.getElementById('statusBanner');
+    const bannerIcon = document.getElementById('banner-icon');
+    const bannerTitle = document.getElementById('banner-title');
+    const bannerText = document.getElementById('banner-text');
+
+    if (d.alert) {
+        isHardwareAlert = true;
+        banner.className = 'comfort-banner alert-on';
+        bannerIcon.textContent = '🚨';
+        bannerTitle.textContent = 'Hardware Alert Active';
+        bannerText.textContent = 'THRESHOLD ALERT ACTIVE — Relay / Alarm Triggered';
     } else {
-        spinner.classList.remove('spinning');
-        statusText.innerText = 'Manual fan standby';
+        isHardwareAlert = false;
+        banner.className = 'comfort-banner';
+        bannerIcon.textContent = '✅';
+        bannerTitle.textContent = 'System Status';
+        bannerText.textContent = 'Connected to Firebase Realtime Database — All Zones Normal';
+    }
+    syncBackgroundAlertState();
+
+    // Zones: Hall, Room 1, Room 2
+    const z = d.zones || {};
+    document.getElementById('hallClimate').textContent = `${z.hall?.temp_c ?? '--'}°C / ${z.hall?.hum_pct ?? '--'}%`;
+    document.getElementById('hallLight').textContent = `${z.hall?.light_pct ?? '--'}% / ${z.hall?.led_pct ?? '--'}%`;
+    document.getElementById('hallAir').textContent = `${z.hall?.mq_raw ?? '--'} / ${z.hall?.vent_open ? 'OPEN' : 'CLSD'}`;
+
+    document.getElementById('rm1Climate').textContent = `${z.room1?.temp_c ?? '--'}°C / ${z.room1?.hum_pct ?? '--'}%`;
+    document.getElementById('rm1Light').textContent = `${z.room1?.light_pct ?? '--'}% / ${z.room1?.led_pct ?? '--'}%`;
+    document.getElementById('rm1Air').textContent = `${z.room1?.mq_raw ?? '--'} / ${z.room1?.vent_open ? 'OPEN' : 'CLSD'}`;
+
+    document.getElementById('rm2Climate').textContent = `${z.room2?.temp_c ?? '--'}°C / ${z.room2?.hum_pct ?? '--'}%`;
+    document.getElementById('rm2Light').textContent = `${z.room2?.light_pct ?? '--'}% / ${z.room2?.led_pct ?? '--'}%`;
+    document.getElementById('rm2Air').textContent = `${z.room2?.mq_raw ?? '--'} / ${z.room2?.vent_open ? 'OPEN' : 'CLSD'}`;
+
+    // Air Filtration & Fan
+    const f = d.filtration || {};
+    document.getElementById('pmValues').textContent = `${f.pm2_5 ?? '--'} / ${f.pm10 ?? '--'} µg/m³`;
+    document.getElementById('fanPct').textContent = `${f.fan_pct ?? '--'}%`;
+
+    const fanSpinner = document.getElementById('fan-spinner');
+    if (Number(f.fan_pct) > 0) {
+        fanSpinner.classList.add('spinning');
+        particleSpeedMultiplier = 2.8;
+    } else {
+        fanSpinner.classList.remove('spinning');
         particleSpeedMultiplier = 1;
     }
 
-    if (fanRef) {
-        set(fanRef, isFanOn ? 1 : 0);
-    }
-});
+    // Energy Usage
+    const e = d.energy || {};
+    document.getElementById('r1Energy').textContent = `${e.room1?.w ?? '--'} W (${e.room1?.v ?? '--'}V, ${e.room1?.a ?? '--'}A)`;
+    document.getElementById('r2Energy').textContent = `${e.room2?.w ?? '--'} W (${e.room2?.v ?? '--'}V, ${e.room2?.a ?? '--'}A)`;
+    document.getElementById('totPower').textContent = `${e.total_w ?? '--'} W`;
+    document.getElementById('totEnergy').textContent = `${e.total_kwh ?? '--'} kWh`;
 
+    // Drive Radial Gauges & Local TNB Bill Calculator
+    updateGauges(z.hall?.temp_c, z.hall?.hum_pct, e.total_w);
+}
+
+// =========================================
+// 9. FIREBASE REST POLLING LOOP
+// =========================================
+async function refreshDashboard() {
+    if (document.getElementById('demo-toggle').checked) return;
+
+    const badge = document.getElementById('connection-status');
+    const statusText = document.getElementById('status-text');
+
+    try {
+        const res = await fetch(endpoint, { cache: 'no-store' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const d = await res.json();
+        if (!d) return;
+
+        badge.classList.add('active');
+        statusText.innerText = 'Firebase Live';
+        applyAirSensePayload(d);
+    } catch (err) {
+        badge.classList.remove('active');
+        statusText.innerText = 'Offline';
+        const banner = document.getElementById('statusBanner');
+        banner.className = 'comfort-banner';
+        document.getElementById('banner-icon').textContent = '⚠️';
+        document.getElementById('banner-text').textContent = `Fetch error: ${err.message}`;
+    }
+}
+
+refreshDashboard();
+setInterval(refreshDashboard, 3000);
+
+// =========================================
+// 10. LIVE DEMO MODE & PWA INSTALL
+// =========================================
 let demoInterval = null;
-let simTemp = 26.4;
-let simHum = 58;
-let simWatts = 145;
 
 document.getElementById('demo-toggle').addEventListener('change', (e) => {
     const badge = document.getElementById('connection-status');
     const statusText = document.getElementById('status-text');
-    const modeText = document.getElementById('system-mode');
 
     if (e.target.checked) {
         badge.classList.add('active');
         statusText.innerText = 'Live Demo';
-        modeText.innerText = 'Simulated Stream';
         lastPowerTimestamp = Date.now();
 
-        updateDashboard(simTemp, simHum, simWatts);
-        demoInterval = setInterval(() => {
-            simTemp += (Math.random() - 0.48) * 0.6;
-            simHum += (Math.random() - 0.5) * 1.5;
-            const baseLoad = isFanOn ? 185 : 120;
-            simWatts = baseLoad + (Math.random() - 0.5) * 25;
+        const runSimStep = () => {
+            const r1w = Math.round(45 + Math.random() * 20);
+            const r2w = Math.round(60 + Math.random() * 25);
+            const simPayload = {
+                alert: false,
+                zones: {
+                    hall: { temp_c: +(29.5 + Math.random() * 1.5).toFixed(1), hum_pct: 82, light_pct: 61, led_pct: 0, mq_raw: 12, vent_open: false },
+                    room1: { temp_c: +(31.0 + Math.random() * 1.2).toFixed(1), hum_pct: 45, light_pct: 41, led_pct: 0, mq_raw: 88, vent_open: false },
+                    room2: { temp_c: +(28.8 + Math.random() * 1.1).toFixed(1), hum_pct: 52, light_pct: 36, led_pct: 0, mq_raw: 15, vent_open: false }
+                },
+                filtration: { pm2_5: 3, pm10: 5, fan_pct: 24 },
+                energy: {
+                    room1: { w: r1w, v: 238.8, a: +(r1w / 238.8).toFixed(2) },
+                    room2: { w: r2w, v: 239.0, a: +(r2w / 239.0).toFixed(2) },
+                    total_w: r1w + r2w,
+                    total_kwh: 1.42
+                }
+            };
+            applyAirSensePayload(simPayload);
+        };
 
-            simTemp = Math.max(18, Math.min(38, simTemp));
-            simHum = Math.max(30, Math.min(90, simHum));
-            simWatts = Math.max(10, Math.min(1500, simWatts));
-
-            updateDashboard(simTemp, simHum, simWatts);
-        }, 1500);
+        runSimStep();
+        demoInterval = setInterval(runSimStep, 2000);
     } else {
         clearInterval(demoInterval);
         lastPowerTimestamp = null;
-        badge.classList.remove('active');
-        statusText.innerText = 'Standby';
-        modeText.innerText = 'Awaiting Telemetry';
+        refreshDashboard();
     }
 });
 

@@ -1,10 +1,13 @@
-const CACHE_NAME = 'sensor-dashboard-v10';
+const CACHE_NAME = 'sensor-dashboard-v13';
 const urlsToCache = [
   './',
   './index.html',
   './style.css',
   './app.js',
-  './manifest.json'
+  './manifest.json',
+  './icon-192.png',
+  './icon-512.png',
+  './apple-touch-icon.png'
 ];
 
 self.addEventListener('install', event => {
