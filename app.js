@@ -113,14 +113,19 @@ navButtons.forEach(btn => {
 });
 
 // =========================================
-// 5. THRESHOLD & kWh LIMIT SETTINGS
+// 5. UNIFIED STATE & THRESHOLD SETTINGS
 // =========================================
 let tempThreshold = parseFloat(localStorage.getItem('tempThreshold')) || 35;
 let kwhLimit = parseFloat(localStorage.getItem('kwhLimit')) || 200;
 let isTempAlert = false;
 let isKwhOverLimit = false;
 let isHardwareAlert = false;
+
+// Unified energy & power state shared between TNB card and Breakdown card
 let currentLiveWatts = 0;
+let syncedTotalKwh = parseFloat(localStorage.getItem('totalKwh')) || 0;
+let manualKwhOverride = null; // null = follow Firebase sensor total_kwh
+let lastPowerTimestamp = null;
 
 document.getElementById('temp-threshold').value = tempThreshold;
 document.getElementById('kwh-limit-input').value = kwhLimit;
@@ -147,13 +152,13 @@ document.getElementById('save-kwh-limit-btn').addEventListener('click', () => {
     if (!isNaN(newLimit) && newLimit > 0) {
         kwhLimit = newLimit;
         localStorage.setItem('kwhLimit', kwhLimit);
-        renderEnergyAndTNB(currentLiveWatts);
+        renderSyncedEnergyAndTNB(currentLiveWatts, syncedTotalKwh);
         alert('Electricity usage limit set to ' + kwhLimit + ' kWh');
     }
 });
 
 // =========================================
-// 6. TNB DOMESTIC TARIFF A CALCULATOR
+// 6. TNB DOMESTIC TARIFF A CALCULATOR & SYNC
 // =========================================
 function calculateTNBCost(kwh) {
     if (kwh <= 0) {
@@ -203,23 +208,33 @@ function calculateTNBCost(kwh) {
     return { cost: finalBill, tierLabel };
 }
 
-let totalKwh = parseFloat(localStorage.getItem('totalKwh')) || 0;
-let lastPowerTimestamp = null;
+function renderSyncedEnergyAndTNB(currentWatts = 0, activeKwh = 0) {
+    currentLiveWatts = currentWatts;
+    syncedTotalKwh = activeKwh;
+    localStorage.setItem('totalKwh', syncedTotalKwh);
 
-function renderEnergyAndTNB(currentWatts = 0) {
-    const tnb = calculateTNBCost(totalKwh);
-    document.getElementById('kwh-value').innerHTML = `${totalKwh.toFixed(3)} <small>kWh</small>`;
+    const tnb = calculateTNBCost(syncedTotalKwh);
+
+    // Sync TNB Card readouts
+    document.getElementById('kwh-value').innerHTML = `${syncedTotalKwh.toFixed(3)} <small>kWh</small>`;
     document.getElementById('rm-value').innerText = `RM ${tnb.cost.toFixed(2)}`;
     document.getElementById('tnb-tier-badge').innerText = tnb.tierLabel;
 
+    // Sync Energy Usage Breakdown card readouts with the exact same values
+    document.getElementById('totPower').textContent = `${Math.round(currentWatts)} W`;
+    document.getElementById('totEnergy').textContent = `${syncedTotalKwh.toFixed(3)} kWh`;
+
+    // 30-day projection at current total wattage
     const projectedMonthlyKwh = (currentWatts / 1000) * 24 * 30;
     const projectedTnb = calculateTNBCost(projectedMonthlyKwh);
     document.getElementById('monthly-est-value').innerText = `RM ${projectedTnb.cost.toFixed(2)}`;
 
-    const pct = (totalKwh / kwhLimit) * 100;
+    // Quota Bar & Over-Limit Warning Evaluation
+    const pct = (syncedTotalKwh / kwhLimit) * 100;
     const clampedPct = Math.min(100, pct);
     const barFill = document.getElementById('quota-bar-fill');
     const powerCard = document.getElementById('power-card');
+    const energyCard = document.getElementById('zone-energy-card');
     const energyRow = document.getElementById('energy-metric-row');
     const overlimitBanner = document.getElementById('kwh-overlimit-banner');
     const overlimitText = document.getElementById('kwh-overlimit-text');
@@ -228,40 +243,43 @@ function renderEnergyAndTNB(currentWatts = 0) {
     document.getElementById('quota-label').innerText = `Usage Quota: ${pct.toFixed(1)}%`;
     document.getElementById('quota-limit-display').innerText = `Limit: ${kwhLimit} kWh`;
 
-    if (totalKwh > kwhLimit) {
+    if (syncedTotalKwh > kwhLimit) {
         isKwhOverLimit = true;
-        const excess = (totalKwh - kwhLimit).toFixed(3);
+        const excess = (syncedTotalKwh - kwhLimit).toFixed(3);
         barFill.classList.add('overlimit');
         powerCard.classList.add('alert');
+        energyCard.classList.add('alert');
         energyRow.classList.add('overlimit-row');
         overlimitBanner.style.display = 'flex';
-        overlimitText.innerText = `Used ${totalKwh.toFixed(3)} kWh (+${excess} kWh over your ${kwhLimit} kWh limit)`;
+        overlimitText.innerText = `Used ${syncedTotalKwh.toFixed(3)} kWh (+${excess} kWh over your ${kwhLimit} kWh limit)`;
     } else {
         isKwhOverLimit = false;
         barFill.classList.remove('overlimit');
         powerCard.classList.remove('alert');
+        energyCard.classList.remove('alert');
         energyRow.classList.remove('overlimit-row');
         overlimitBanner.style.display = 'none';
     }
     syncBackgroundAlertState();
 }
-renderEnergyAndTNB(0);
+renderSyncedEnergyAndTNB(0, syncedTotalKwh);
 
 document.getElementById('apply-kwh-btn').addEventListener('click', () => {
     const val = parseFloat(document.getElementById('manual-kwh-input').value);
     if (!isNaN(val) && val >= 0) {
-        totalKwh = val;
-        localStorage.setItem('totalKwh', totalKwh);
-        renderEnergyAndTNB(currentLiveWatts);
+        manualKwhOverride = val;
+        renderSyncedEnergyAndTNB(currentLiveWatts, val);
     }
 });
 
 document.getElementById('reset-kwh-btn').addEventListener('click', () => {
-    totalKwh = 0;
+    manualKwhOverride = null;
+    syncedTotalKwh = 0;
     lastPowerTimestamp = null;
     localStorage.setItem('totalKwh', 0);
     document.getElementById('manual-kwh-input').value = '';
-    renderEnergyAndTNB(currentLiveWatts);
+    renderSyncedEnergyAndTNB(currentLiveWatts, 0);
+    refreshDashboard();
 });
 
 // =========================================
@@ -315,29 +333,19 @@ function drawSparkline(canvasId, data, strokeColor, fillColor) {
     ctx.fill();
 }
 
-function updateGauges(temp, hum, watts) {
-    if (temp !== undefined && temp !== null && !isNaN(Number(temp))) {
-        const numTemp = Number(temp);
+function updatePrimaryGauges(hallTemp, hallHum, totalWatts, resolvedKwh) {
+    if (hallTemp !== undefined && hallTemp !== null && !isNaN(Number(hallTemp))) {
+        const numTemp = Number(hallTemp);
         document.getElementById('temp-value').innerHTML = `${numTemp.toFixed(1)}<span class="unit">°C</span>`;
         setGaugeProgress('temp-ring', numTemp, 0, 100);
 
         tempHistory.push(numTemp);
         if (tempHistory.length > MAX_POINTS) tempHistory.shift();
         drawSparkline('temp-sparkline', tempHistory, '#f97316', 'rgba(249, 115, 22, 0.12)');
-
-        const tempCard = document.getElementById('temp-card');
-        if (numTemp >= tempThreshold) {
-            tempCard.classList.add('alert');
-            isTempAlert = true;
-        } else {
-            tempCard.classList.remove('alert');
-            isTempAlert = false;
-        }
-        syncBackgroundAlertState();
     }
 
-    if (hum !== undefined && hum !== null && !isNaN(Number(hum))) {
-        const numHum = Number(hum);
+    if (hallHum !== undefined && hallHum !== null && !isNaN(Number(hallHum))) {
+        const numHum = Number(hallHum);
         document.getElementById('hum-value').innerHTML = `${Math.round(numHum)}<span class="unit">%</span>`;
         setGaugeProgress('hum-ring', numHum, 0, 100);
 
@@ -346,30 +354,34 @@ function updateGauges(temp, hum, watts) {
         drawSparkline('hum-sparkline', humHistory, '#38bdf8', 'rgba(56, 189, 248, 0.12)');
     }
 
-    if (watts !== undefined && watts !== null && !isNaN(Number(watts))) {
-        const numWatts = Number(watts);
-        currentLiveWatts = numWatts;
-        document.getElementById('watt-value').innerHTML = `${Math.round(numWatts)}<span class="unit">W</span>`;
-        setGaugeProgress('watt-ring', numWatts, 0, 1500);
+    const numWatts = Number(totalWatts) || 0;
+    document.getElementById('watt-value').innerHTML = `${Math.round(numWatts)}<span class="unit">W</span>`;
+    setGaugeProgress('watt-ring', numWatts, 0, 1500);
 
+    // Determine synced kWh: Manual Override > Firebase total_kwh > Local Integration
+    let finalKwh = syncedTotalKwh;
+    if (manualKwhOverride !== null) {
+        finalKwh = manualKwhOverride;
+    } else if (resolvedKwh !== undefined && resolvedKwh !== null && !isNaN(Number(resolvedKwh))) {
+        finalKwh = Number(resolvedKwh);
+    } else {
         const now = Date.now();
         if (lastPowerTimestamp !== null) {
             const elapsedHours = (now - lastPowerTimestamp) / 3600000;
-            totalKwh += (numWatts * elapsedHours) / 1000;
-            localStorage.setItem('totalKwh', totalKwh);
+            finalKwh += (numWatts * elapsedHours) / 1000;
         }
         lastPowerTimestamp = now;
-
-        renderEnergyAndTNB(numWatts);
-
-        wattHistory.push(numWatts);
-        if (wattHistory.length > MAX_POINTS) wattHistory.shift();
-        drawSparkline('watt-sparkline', wattHistory, '#facc15', 'rgba(250, 204, 21, 0.12)');
     }
+
+    renderSyncedEnergyAndTNB(numWatts, finalKwh);
+
+    wattHistory.push(numWatts);
+    if (wattHistory.length > MAX_POINTS) wattHistory.shift();
+    drawSparkline('watt-sparkline', wattHistory, '#facc15', 'rgba(250, 204, 21, 0.12)');
 }
 
 // =========================================
-// 8. FULL DATA RENDERER (ZONES, FILTRATION, ENERGY)
+// 8. FULL DATA RENDERER (SYNCED ACROSS ALL CARDS)
 // =========================================
 function applyAirSensePayload(d) {
     if (!d) return;
@@ -392,21 +404,38 @@ function applyAirSensePayload(d) {
         bannerTitle.textContent = 'System Status';
         bannerText.textContent = 'Connected to Firebase Realtime Database — All Zones Normal';
     }
-    syncBackgroundAlertState();
 
     // Zones: Hall, Room 1, Room 2
     const z = d.zones || {};
-    document.getElementById('hallClimate').textContent = `${z.hall?.temp_c ?? '--'}°C / ${z.hall?.hum_pct ?? '--'}%`;
+    const hallTemp = z.hall?.temp_c;
+    const hallHum = z.hall?.hum_pct;
+    const rm1Temp = z.room1?.temp_c;
+    const rm2Temp = z.room2?.temp_c;
+
+    document.getElementById('hallClimate').textContent = `${hallTemp ?? '--'}°C / ${hallHum ?? '--'}%`;
     document.getElementById('hallLight').textContent = `${z.hall?.light_pct ?? '--'}% / ${z.hall?.led_pct ?? '--'}%`;
     document.getElementById('hallAir').textContent = `${z.hall?.mq_raw ?? '--'} / ${z.hall?.vent_open ? 'OPEN' : 'CLSD'}`;
 
-    document.getElementById('rm1Climate').textContent = `${z.room1?.temp_c ?? '--'}°C / ${z.room1?.hum_pct ?? '--'}%`;
+    document.getElementById('rm1Climate').textContent = `${rm1Temp ?? '--'}°C / ${z.room1?.hum_pct ?? '--'}%`;
     document.getElementById('rm1Light').textContent = `${z.room1?.light_pct ?? '--'}% / ${z.room1?.led_pct ?? '--'}%`;
     document.getElementById('rm1Air').textContent = `${z.room1?.mq_raw ?? '--'} / ${z.room1?.vent_open ? 'OPEN' : 'CLSD'}`;
 
-    document.getElementById('rm2Climate').textContent = `${z.room2?.temp_c ?? '--'}°C / ${z.room2?.hum_pct ?? '--'}%`;
+    document.getElementById('rm2Climate').textContent = `${rm2Temp ?? '--'}°C / ${z.room2?.hum_pct ?? '--'}%`;
     document.getElementById('rm2Light').textContent = `${z.room2?.light_pct ?? '--'}% / ${z.room2?.led_pct ?? '--'}%`;
     document.getElementById('rm2Air').textContent = `${z.room2?.mq_raw ?? '--'} / ${z.room2?.vent_open ? 'OPEN' : 'CLSD'}`;
+
+    // Sync Temperature Alert across Hall Gauge & All Zone Cards
+    const hallOver = hallTemp !== undefined && Number(hallTemp) >= tempThreshold;
+    const rm1Over = rm1Temp !== undefined && Number(rm1Temp) >= tempThreshold;
+    const rm2Over = rm2Temp !== undefined && Number(rm2Temp) >= tempThreshold;
+
+    document.getElementById('temp-card').classList.toggle('alert', hallOver);
+    document.getElementById('zone-hall-card').classList.toggle('alert', hallOver);
+    document.getElementById('zone-rm1-card').classList.toggle('alert', rm1Over);
+    document.getElementById('zone-rm2-card').classList.toggle('alert', rm2Over);
+
+    isTempAlert = hallOver || rm1Over || rm2Over;
+    syncBackgroundAlertState();
 
     // Air Filtration & Fan
     const f = d.filtration || {};
@@ -422,15 +451,19 @@ function applyAirSensePayload(d) {
         particleSpeedMultiplier = 1;
     }
 
-    // Energy Usage
+    // Energy Usage Breakdown (Synced with Total Power & TNB Card)
     const e = d.energy || {};
+    const r1W = Number(e.room1?.w) || 0;
+    const r2W = Number(e.room2?.w) || 0;
+    const resolvedTotalW = (e.total_w !== undefined && e.total_w !== null)
+        ? Number(e.total_w)
+        : (r1W + r2W);
+
     document.getElementById('r1Energy').textContent = `${e.room1?.w ?? '--'} W (${e.room1?.v ?? '--'}V, ${e.room1?.a ?? '--'}A)`;
     document.getElementById('r2Energy').textContent = `${e.room2?.w ?? '--'} W (${e.room2?.v ?? '--'}V, ${e.room2?.a ?? '--'}A)`;
-    document.getElementById('totPower').textContent = `${e.total_w ?? '--'} W`;
-    document.getElementById('totEnergy').textContent = `${e.total_kwh ?? '--'} kWh`;
 
-    // Drive Radial Gauges & Local TNB Bill Calculator
-    updateGauges(z.hall?.temp_c, z.hall?.hum_pct, e.total_w);
+    // Update Gauges, Total Power, Total Energy & TNB Bill in complete sync
+    updatePrimaryGauges(hallTemp, hallHum, resolvedTotalW, e.total_kwh);
 }
 
 // =========================================
@@ -493,7 +526,7 @@ document.getElementById('demo-toggle').addEventListener('change', (e) => {
                     room1: { w: r1w, v: 238.8, a: +(r1w / 238.8).toFixed(2) },
                     room2: { w: r2w, v: 239.0, a: +(r2w / 239.0).toFixed(2) },
                     total_w: r1w + r2w,
-                    total_kwh: 1.42
+                    total_kwh: 1.425
                 }
             };
             applyAirSensePayload(simPayload);

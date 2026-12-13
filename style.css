@@ -377,6 +377,11 @@ h1 {
     box-shadow: 0 0 28px rgba(239, 68, 68, 0.3);
     animation: alertPulse 1.5s infinite;
 }
+.zone-card.alert {
+    border-color: rgba(239, 68, 68, 0.65);
+    box-shadow: 0 0 24px rgba(239, 68, 68, 0.25);
+    animation: alertPulse 1.5s infinite;
+}
 
 @keyframes alertPulse {
     0%, 100% { border-color: rgba(239, 68, 68, 0.65); }
