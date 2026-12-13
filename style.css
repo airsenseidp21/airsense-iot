@@ -867,3 +867,115 @@ button:active {
     font-size: 0.85rem;
     font-weight: 700;
 }
+
+/* =========================================
+   INTERACTIVE ZONE GAUGE CARDS (HALL, KITCHEN, ROOM)
+   ========================================= */
+.zone-gauges-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+}
+
+@media (max-width: 640px) {
+    .zone-gauges-grid {
+        grid-template-columns: 1fr 1fr;
+    }
+    .span-two-mobile {
+        grid-column: span 2;
+    }
+}
+
+.zone-trigger-card {
+    cursor: pointer;
+    position: relative;
+    padding: 14px 12px 12px 12px;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    transition: transform 0.18s ease, border-color 0.25s ease, box-shadow 0.25s ease;
+}
+
+.zone-trigger-card:hover {
+    transform: translateY(-2px);
+    border-color: rgba(56, 189, 248, 0.45);
+}
+
+.zone-trigger-card.active-zone {
+    border-color: #38bdf8;
+    box-shadow: 0 0 24px rgba(56, 189, 248, 0.22), inset 0 1px 0 rgba(56, 189, 248, 0.35);
+    background: linear-gradient(160deg, rgba(28, 46, 74, 0.85) 0%, rgba(11, 17, 32, 0.92) 100%);
+}
+
+.dual-gauge-row {
+    width: 100%;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 8px;
+    margin: 4px 0;
+}
+
+.mini-gauge {
+    width: 88px;
+    height: 88px;
+    margin: 0;
+}
+
+.mini-gauge .value {
+    font-size: 1.05rem;
+    line-height: 1.1;
+}
+
+.mini-gauge .unit {
+    font-size: 0.65rem;
+}
+
+.gauge-sub {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.56rem;
+    letter-spacing: 0.6px;
+    color: #64748b;
+    margin-top: 2px;
+}
+
+.tap-hint {
+    font-size: 0.68rem;
+    color: #38bdf8;
+    font-weight: 600;
+    margin-top: 6px;
+    opacity: 0.85;
+}
+
+/* Selected Zone Detailed Info Panel (Figure 2 Style) */
+.zone-detail-panel {
+    margin-top: 14px;
+    background: linear-gradient(160deg, rgba(22, 33, 54, 0.82) 0%, rgba(11, 17, 32, 0.94) 100%);
+    backdrop-filter: blur(18px);
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+    border-radius: 20px;
+    padding: 16px 18px;
+    animation: slideUp 0.22s ease;
+}
+
+.detail-title-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.detail-status-pill {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.7rem;
+    font-weight: 700;
+    padding: 3px 10px;
+    border-radius: 99px;
+    background: rgba(34, 197, 94, 0.15);
+    color: #4ade80;
+    border: 1px solid rgba(34, 197, 94, 0.35);
+}
+
+.detail-status-pill.alert {
+    background: rgba(239, 68, 68, 0.18);
+    color: #f87171;
+    border-color: rgba(239, 68, 68, 0.45);
+}
