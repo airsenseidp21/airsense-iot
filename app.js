@@ -487,14 +487,14 @@ function applyAirSensePayload(d) {
     const e = d.energy || {};
 
     const hallData = z.hall || {};
-    const kitchenData = z.kitchen || {};
-    const roomData = z.room || {};
+    const kitchenData = z.kitchen || z.room1 || {};
+    const roomData = z.room || z.room2 || {};
 
     latestZoneSnapshots.hall.data = hallData;
     latestZoneSnapshots.kitchen.data = kitchenData;
-    latestZoneSnapshots.kitchen.energy = e.kitchen || null;
+    latestZoneSnapshots.kitchen.energy = e.kitchen || e.room1 || null;
     latestZoneSnapshots.room.data = roomData;
-    latestZoneSnapshots.room.energy = e.room || null;
+    latestZoneSnapshots.room.energy = e.room || e.room2 || null;
 
     const hallOver = updateZoneCardGauges('hall', hallData);
     updateZoneHumidityGauge('hall', hallData);
@@ -525,8 +525,8 @@ function applyAirSensePayload(d) {
     }
 
     // Energy Usage Breakdown (Synced with Total Power & TNB Card)
-    const kitE = e.kitchen || {};
-    const rmE = e.room || {};
+    const kitE = e.kitchen || e.room1 || {};
+    const rmE = e.room || e.room2 || {};
     const kitW = Number(kitE.w) || 0;
     const rmW = Number(rmE.w) || 0;
     const resolvedTotalW = (e.total_w !== undefined && e.total_w !== null)
