@@ -89,7 +89,7 @@ if (bgCanvas && bgCtx) {
 }
 
 // =========================================
-// 4. THEME & TAB NAVIGATION
+// 4. THEME & TAB NAVIGATION (DESKTOP + MOBILE)
 // =========================================
 const themeButtons = document.querySelectorAll('.theme-btn');
 const savedTheme = localStorage.getItem('bgTheme') || 'theme-aurora';
@@ -115,11 +115,13 @@ const views = document.querySelectorAll('.view');
 
 navButtons.forEach(btn => {
     btn.addEventListener('click', () => {
-        navButtons.forEach(b => b.classList.remove('active'));
+        const targetId = btn.getAttribute('data-target');
+
+        navButtons.forEach(b => {
+            b.classList.toggle('active', b.getAttribute('data-target') === targetId);
+        });
         views.forEach(v => v.classList.remove('active-view'));
 
-        btn.classList.add('active');
-        const targetId = btn.getAttribute('data-target');
         const targetEl = document.getElementById(targetId);
         if (targetEl) targetEl.classList.add('active-view');
     });
